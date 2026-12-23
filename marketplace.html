@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marketplace Search — Yacht Market</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f9f9f7; --surface-1: #fcfcfb; --text-primary: #0b0b0b;
+    --text-secondary: #52514e; --border: rgba(11,11,11,0.10);
+    --control: #85837b; --accent: #1f66ba; --on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0d0d0d; --surface-1: #1a1a19; --text-primary: #ffffff;
+      --text-secondary: #c3c2b7; --border: rgba(255,255,255,0.10);
+      --control: #7d7b74; --accent: #6aabf2; --on-accent: #0b0b0b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 28px 20px 48px; }
+  h1 { font-size: 22px; font-weight: 650; margin: 8px 0 2px; }
+  h2 { font-size: 14.5px; font-weight: 600; margin: 0 0 8px; }
+  p { color: var(--text-secondary); margin: 0 0 12px; }
+  a { color: var(--accent); }
+  .card {
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; margin: 0 0 12px;
+  }
+  label { display: block; color: var(--text-secondary); }
+  input, select {
+    display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 8px 10px;
+    font: inherit; font-size: 16px; color: var(--text-primary); background: var(--page);
+    border: 1px solid var(--control); border-radius: 6px;
+  }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  button {
+    font: inherit; min-height: 36px; padding: 6px 12px; cursor: pointer;
+    color: var(--text-primary); background: transparent;
+    border: 1px solid var(--control); border-radius: 6px;
+  }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: 8px; margin-bottom: 8px; }
+  li a {
+    flex: 1; min-width: 0; min-height: 44px; padding: 11px 14px; border-radius: 6px;
+    background: var(--accent); color: var(--on-accent);
+    font-weight: 600; text-decoration: none; overflow-wrap: anywhere;
+  }
+  #msg { margin: 8px 0 0; min-height: 1.45em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <a href="index.html">← Yacht Market</a>
+  <h1>Marketplace search</h1>
+  <p>Set your filters here. Results open on Facebook, where you need to be logged in.</p>
+
+  <section class="card">
+    <label>Search for
+      <input id="query" type="search" autocomplete="off" placeholder="e.g. Bavaria 40">
+    </label>
+    <div class="chips" id="chips" role="group" aria-label="Suggested searches"></div>
+    <div class="fields">
+      <label>Min price <input id="min" type="number" min="0" step="1000" inputmode="numeric"></label>
+      <label>Max price <input id="max" type="number" min="0" step="1000" inputmode="numeric"></label>
+      <label>Listed
+        <select id="days">
+          <option value="">Any time</option><option value="1">Last 24 hours</option>
+          <option value="7">Last 7 days</option><option value="30">Last 30 days</option>
+        </select>
+      </label>
+      <label>Sort by
+        <select id="sort">
+          <option value="">Best match</option><option value="creation_time_descend">Newest</option>
+          <option value="price_ascend">Lowest price</option><option value="price_descend">Highest price</option>
+        </select>
+      </label>
+    </div>
+    <p style="margin:12px 0 0">Prices use the currency of the Marketplace location.</p>
+  </section>
+
+  <section class="card">
+    <h2>Open results</h2>
+    <p id="hint" role="status"></p>
+    <ul id="links"></ul>
+  </section>
+
+  <section class="card">
+    <h2>Add a location</h2>
+    <p>On <a href="https://www.facebook.com/marketplace/" target="_blank" rel="noopener">Facebook Marketplace</a>,
+      change the location, then paste the page address here. Locations are saved in this browser.</p>
+    <form id="placeForm">
+      <div class="fields">
+        <label>Name <input id="placeName" required maxlength="40" placeholder="e.g. Athens"></label>
+        <label>Marketplace address <input id="placeUrl" required placeholder="https://www.facebook.com/marketplace/…"></label>
+      </div>
+      <div class="chips"><button>Add location</button></div>
+      <p id="msg" role="status"></p>
+    </form>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const KEY = "marketplace-search";
+const FIELDS = ["query", "min", "max", "days", "sort"];
+const SUGGESTED = ["sailing yacht", "Bavaria 40", "Beneteau Oceanis", "Jeanneau Sun Odyssey",
+  "Dufour 40", "Hanse 40", "ιστιοπλοϊκό", "yelkenli", "jedrilica"];
+// Path segments under /marketplace/ that are pages, not locations.
+const NOT_PLACES = new Set(["search", "item", "category", "create", "you", "inbox", "notifications", "profile", "saved"]);
+
+let places = [];
+
+function placeFromUrl(text) {
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(text) ? text : "https://" + text); } catch { return null; }
+  if (!/(^|\.)facebook\.com$/i.test(u.hostname)) return null;
+  const m = u.pathname.match(/^\/marketplace\/([\w.-]+)(\/|$)/);
+  return m && !NOT_PLACES.has(m[1].toLowerCase()) ? m[1] : null;
+}
+
+function searchUrl(slug) {
+  const u = new URL("https://www.facebook.com/marketplace/" + (slug ? encodeURIComponent(slug) + "/" : "") + "search/");
+  const params = { query: $("query").value.trim(), minPrice: $("min").value, maxPrice: $("max").value,
+    daysSinceListed: $("days").value, sortBy: $("sort").value };
+  for (const [k, v] of Object.entries(params)) if (v) u.searchParams.set(k, v);
+  return u.href;
+}
+
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ places, form: Object.fromEntries(FIELDS.map(f => [f, $(f).value])) }));
+  } catch { /* storage unavailable: the page still works for this visit */ }
+}
+
+function render() {
+  const q = $("query").value.trim();
+  const { min, max } = { min: $("min").value, max: $("max").value };
+  const problem = !q ? "Enter something to search for."
+    : min && max && +min > +max ? "Min price is higher than max price." : "";
+  $("hint").textContent = problem;
+  $("hint").hidden = !problem;
+  $("links").hidden = !!problem;
+  $("links").replaceChildren(...[{ name: "My Facebook location", slug: "" }, ...places].map(p => {
+    const li = document.createElement("li"), a = document.createElement("a");
+    a.href = searchUrl(p.slug); a.target = "_blank"; a.rel = "noopener";
+    a.textContent = `${p.name}: ${q} ↗`;
+    li.append(a);
+    if (p.slug) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = "Remove"; b.setAttribute("aria-label", "Remove " + p.name);
+      b.addEventListener("click", () => { places = places.filter(x => x !== p); update(); });
+      li.append(b);
+    }
+    return li;
+  }));
+}
+function update() { save(); render(); }
+
+try {
+  const s = JSON.parse(localStorage.getItem(KEY)) || {};
+  if (Array.isArray(s.places)) places = s.places.filter(p => p && p.name && p.slug);
+  for (const f of FIELDS) if (s.form?.[f]) $(f).value = s.form[f];
+} catch { /* missing or corrupt: start fresh */ }
+
+for (const term of SUGGESTED) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = term;
+  b.addEventListener("click", () => { $("query").value = term; update(); });
+  $("chips").append(b);
+}
+for (const f of FIELDS) $(f).addEventListener("input", update);
+$("placeForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const slug = placeFromUrl($("placeUrl").value.trim()), name = $("placeName").value.trim();
+  if (!name) { $("msg").textContent = "Enter a name for this location."; return; }
+  if (!slug) {
+    $("msg").textContent = "That address has no location in it. It should look like facebook.com/marketplace/athens or facebook.com/marketplace/123456789.";
+    return;
+  }
+  places = [...places.filter(p => p.slug !== slug), { name, slug }];
+  $("placeForm").reset();
+  $("msg").textContent = `Added ${name}.`;
+  update();
+});
+render();
+</script>
+</body>
+</html>
